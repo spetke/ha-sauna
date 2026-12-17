@@ -1,0 +1,42 @@
+# Saunan asetukset. Sopii esim. kojelaudan toiselle sivulle.
+type: vertical-stack
+cards:
+  - type: heading
+    heading: Sauna
+    icon: mdi:sauna
+    badges:
+      - type: button
+        icon: mdi:restore
+        text: Oletukset
+        tap_action:
+          action: perform-action
+          perform_action: script.sauna_oletusasetukset
+          confirmation:
+            text: Palautetaanko saunan oletukset (56 °C, 60 min, −0,1 °C/min)?
+  - type: grid
+    columns: 2
+    square: false
+    cards:
+      - type: tile
+        entity: input_number.sauna_valmis_lampotila
+        name: Valmis-raja
+        features:
+          - type: numeric-input
+            style: buttons
+      - type: tile
+        entity: input_number.sauna_odottaa_muistutus
+        name: Odottaa-muistutus
+        features:
+          - type: numeric-input
+            style: buttons
+      - type: tile
+        entity: input_number.sauna_lisaa_lampoa_raja
+        name: Kiuas sammunut -raja
+        features:
+          - type: numeric-input
+            style: buttons
+      - type: tile
+        entity: input_select.sauna_kiuas
+        name: Kiuas
+        features:
+          - type: select-options

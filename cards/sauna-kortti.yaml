@@ -1,0 +1,55 @@
+# Saunan tilakortti. Kojelauta → Muokkaa → Lisää kortti → "Manuaalinen"
+# (tai kortin ⋮ → Muokkaa YAML:na) ja liitä tämä.
+type: vertical-stack
+cards:
+  - type: markdown
+    content: |
+      {% set t = states('sensor.sauna_lampotila') | float(0) %}
+      {% set thr = states('input_number.sauna_valmis_lampotila') | float(56) %}
+      {% set s = states('sensor.sauna_tila') %}
+      {% set l = states('counter.sauna_loylyt') | int(0) %}
+      {% set r = states('sensor.sauna_lampenemisnopeus') | float(0) %}
+      {% set puu = is_state('input_select.sauna_kiuas', 'Puu') %}
+      {% if s == 'Valmis' %}
+      ## ✅ Sauna on valmis
+      Mittari {{ t | round(1) }} °C (raja {{ thr | round(0) | int }} °C)
+      {% if l > 0 %}Löylyjä heitetty: {{ l }}
+      {% endif %}{% elif s == 'Lämpenee' %}
+      ## 🔥 Sauna lämpenee
+      {% set eta = states('sensor.sauna_valmis_arvio') %}
+      {% if eta not in ['unknown', 'unavailable'] %}{% set e = as_datetime(eta) | as_local %}{% set m = ((e - now()).total_seconds() / 60) | round(0) | int %}Valmis noin **klo {{ e.strftime('%H:%M') }}** (n. {{ m }} min)
+      {% else %}Arvio lasketaan…
+      {% endif %}
+      Nyt {{ t | round(1) }} / {{ thr | round(0) | int }} °C · {{ r | round(2) }} °C/min
+      {% elif s == 'Jäähtyy' %}
+      {% if l == 0 and r < states('input_number.sauna_lisaa_lampoa_raja') | float(-0.1) %}
+      {% if puu %}## 🪵 Tuli hiipuu – sauna jäähtyy
+      Lisää puita, jos haluat pitää saunan lämpimänä.
+      {% else %}## ⚡ Kiuas sammunut – sauna jäähtyy
+      Käynnistä kiuas uudelleen, jos haluat pitää saunan lämpimänä.
+      {% endif %}
+      Mittari {{ t | round(1) }} °C · {{ r | round(2) }} °C/min
+      {% else %}
+      ## 🌡️ Sauna jäähtyy
+      Mittari {{ t | round(1) }} °C{% if l > 0 %} · löylyjä {{ l }}{% endif %}
+      {% endif %}
+      {% elif s == 'Pois' %}
+      ## 💤 Sauna pois päältä
+      Mittari {{ t | round(1) }} °C
+      {% else %}
+      ## ❔ Saunan tila tuntematon
+      Anturilta ei saada lukemaa
+      {% endif %}
+  - type: grid
+    columns: 2
+    square: false
+    cards:
+      - type: tile
+        entity: sensor.sauna_lampotila
+        name: Sauna
+        features:
+          - type: trend-graph
+            hours_to_show: 24
+      - type: tile
+        entity: counter.sauna_loylyt
+        name: Löylyt

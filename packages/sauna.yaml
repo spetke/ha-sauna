@@ -1,0 +1,319 @@
+# Sauna-paketti Home Assistantille
+# https://github.com/spetke/ha-sauna
+#
+# Saunan tila, valmis-arvio, löylyn tunnistus ja ilmoitukset yhdestä
+# lämpötila- ja kosteusanturista (esim. RuuviTag saunan seinällä).
+#
+# ┌──────────────────────────────────────────────────────────────────────┐
+# │ MUOKKAA NÄMÄ KOLME KOHTAA (etsi "MUOKKAA"):                          │
+# │  1. saunan lämpötila-anturi                                          │
+# │  2. saunan kosteusanturi                                             │
+# │  3. puhelimen notify-palvelu                                         │
+# └──────────────────────────────────────────────────────────────────────┘
+# Muut asetukset säädetään asennuksen jälkeen kojelaudalta (input_number).
+
+template:
+  - sensor:
+      # --- Lähdeanturit: kaikki muu lukee näitä kahta -----------------------
+      - name: "Sauna lämpötila"
+        unique_id: sauna_pkg_lampotila
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        # MUOKKAA 1: saunan lämpötila-anturi
+        state: "{{ states('sensor.ruuvitag_xxxx_temperature') }}"
+        availability: "{{ has_value('sensor.ruuvitag_xxxx_temperature') }}"
+
+      - name: "Sauna kosteus"
+        unique_id: sauna_pkg_kosteus
+        unit_of_measurement: "%"
+        device_class: humidity
+        state_class: measurement
+        # MUOKKAA 2: saunan kosteusanturi
+        state: "{{ states('sensor.ruuvitag_xxxx_humidity') }}"
+        availability: "{{ has_value('sensor.ruuvitag_xxxx_humidity') }}"
+
+      # --- Johdetut anturit ---------------------------------------------------
+      # Absoluuttinen kosteus (g/m³). Suhteellinen kosteus laskee saunan
+      # lämmetessä, absoluuttinen ei, joten löyly erottuu siitä selvästi.
+      - name: "Sauna absoluuttinen kosteus"
+        unique_id: sauna_pkg_absoluuttinen_kosteus
+        unit_of_measurement: "g/m³"
+        state_class: measurement
+        icon: mdi:water-percent
+        state: >-
+          {%- set t = states('sensor.sauna_lampotila') | float(none) -%}
+          {%- set rh = states('sensor.sauna_kosteus') | float(none) -%}
+          {%- if t is none or rh is none -%}{{ none }}
+          {%- else -%}{{ (6.112 * e ** (17.67 * t / (t + 243.5)) * rh * 2.1674 / (273.15 + t)) | round(2) }}{%- endif -%}
+        availability: "{{ has_value('sensor.sauna_lampotila') and has_value('sensor.sauna_kosteus') }}"
+
+      - name: "Sauna tila"
+        unique_id: sauna_pkg_tila
+        icon: mdi:sauna
+        state: >-
+          {%- set t = states('sensor.sauna_lampotila') | float(none) -%}
+          {%- set thr = states('input_number.sauna_valmis_lampotila') | float(56) -%}
+          {%- set r = states('sensor.sauna_lampenemisnopeus') | float(0) -%}
+          {%- if t is none -%}Ei tietoa
+          {%- elif t >= thr -%}Valmis
+          {%- elif r >= 0.1 -%}Lämpenee
+          {%- elif t >= 35 -%}Jäähtyy
+          {%- else -%}Pois{%- endif -%}
+
+      - name: "Sauna valmis arvio"
+        unique_id: sauna_pkg_valmis_arvio
+        device_class: timestamp
+        state: >-
+          {%- set t = states('sensor.sauna_lampotila') | float(none) -%}
+          {%- set thr = states('input_number.sauna_valmis_lampotila') | float(56) -%}
+          {%- set r = states('sensor.sauna_lampenemisnopeus') | float(0) -%}
+          {%- if t is not none and t < thr and r >= 0.1 -%}{{ (now() + timedelta(minutes=(thr - t) / r)).isoformat() }}{%- else -%}{{ none }}{%- endif -%}
+
+sensor:
+  # Lämpenemisnopeus °C/min, 10 min liukuva ikkuna.
+  - platform: derivative
+    name: "Sauna lämpenemisnopeus"
+    unique_id: sauna_pkg_lampenemisnopeus
+    source: sensor.sauna_lampotila
+    unit_time: min
+    round: 2
+    time_window: "00:10:00"
+    max_sub_interval: "00:02:00"
+
+  # Absoluuttisen kosteuden nousu g/m³/min, 1 min ikkuna. Löyly = yli 3.
+  - platform: derivative
+    name: "Sauna kosteuden nousu"
+    unique_id: sauna_pkg_kosteuden_nousu
+    source: sensor.sauna_absoluuttinen_kosteus
+    unit_time: min
+    round: 2
+    time_window: "00:01:00"
+    max_sub_interval: "00:02:00"
+
+counter:
+  sauna_loylyt:
+    name: "Sauna löylyt"
+    icon: mdi:pot-steam
+    initial: 0
+    minimum: 0
+    step: 1
+    restore: true
+
+# Ei `initial`-arvoja: muuten jokainen uudelleenkäynnistys palauttaisi
+# oletukset. Ensiasennuksessa paina kortin "Oletukset"-nappia kerran.
+input_number:
+  sauna_valmis_lampotila:
+    name: "Sauna valmis lämpötila"
+    icon: mdi:thermometer-check
+    min: 40
+    max: 70
+    step: 0.5
+    mode: box
+    unit_of_measurement: "°C"
+  sauna_odottaa_muistutus:
+    name: "Sauna odottaa -muistutus"
+    icon: mdi:timer-sand
+    min: 15
+    max: 180
+    step: 15
+    mode: box
+    unit_of_measurement: "min"
+  sauna_lisaa_lampoa_raja:
+    name: "Sauna lisää lämpöä -raja"
+    icon: mdi:fire-alert
+    min: -0.5
+    max: 0.3
+    step: 0.05
+    mode: box
+    unit_of_measurement: "°C/min"
+
+input_select:
+  sauna_kiuas:
+    name: "Sauna kiuas"
+    icon: mdi:fireplace
+    options:
+      - "Sähkö"
+      - "Puu"
+
+script:
+  sauna_oletusasetukset:
+    alias: "Sauna: palauta oletusasetukset"
+    icon: mdi:restore
+    description: >-
+      Valmis-raja 56 °C (matalalla seinällä oleva anturi, yläpenkillä ~80 °C),
+      odottaa-muistutus 60 min, kiuas sammunut -raja −0,1 °C/min (huipun
+      lähellä nopeus heiluu nollan molemmin puolin noin ±0,06).
+    mode: single
+    sequence:
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.sauna_valmis_lampotila
+        data:
+          value: 56
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.sauna_odottaa_muistutus
+        data:
+          value: 60
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.sauna_lisaa_lampoa_raja
+        data:
+          value: -0.1
+
+  sauna_ilmoitus:
+    alias: "Sauna: lähetä ilmoitus"
+    icon: mdi:bell-ring
+    description: "Kaikki saunan ilmoitukset kulkevat tämän kautta."
+    mode: queued
+    fields:
+      title:
+        selector:
+          text:
+      message:
+        selector:
+          text:
+      tag:
+        selector:
+          text:
+    sequence:
+      # MUOKKAA 3: puhelimen notify-palvelu (Kehittäjätyökalut → Toiminnot
+      # → hae "notify.mobile_app_"). Useammalle puhelimelle: kopioi lohko.
+      - action: notify.mobile_app_puhelin
+        data:
+          title: "{{ title }}"
+          message: "{{ message }}"
+          data:
+            tag: "{{ tag }}"
+            push:
+              interruption-level: time-sensitive
+              sound: default
+
+automation:
+  - id: sauna_pkg_valmis
+    alias: "Sauna valmis -ilmoitus"
+    description: >-
+      Ilmoittaa kun saunan tila vaihtuu Valmis-tilaan. 2 h viive estää
+      toistot saman lämmityksen aikana.
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: state
+        entity_id: sensor.sauna_tila
+        to: "Valmis"
+        not_from: ["unavailable", "unknown", "Ei tietoa"]
+    actions:
+      - action: script.sauna_ilmoitus
+        data:
+          title: "Sauna on valmis 🔥"
+          message: "Saunan mittari näyttää {{ states('sensor.sauna_lampotila') | float(0) | round(1) }} °C."
+          tag: sauna-valmis
+      - delay:
+          hours: 2
+
+  - id: sauna_pkg_loyly_tunnistus
+    alias: "Sauna löyly-tunnistus"
+    description: >-
+      Laskee löylykierrokset: absoluuttinen kosteus nousee yli 3 g/m³/min
+      (mitattu: löyly +5,5…9, kaikki muu alle 1,2). Nollaa laskurin kun uusi
+      lämmitys alkaa.
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.sauna_kosteuden_nousu
+        above: 3
+        id: loyly
+      - trigger: state
+        entity_id: sensor.sauna_tila
+        from: "Pois"
+        to: "Lämpenee"
+        id: uusi_lammitys
+    actions:
+      - choose:
+          - conditions:
+              - condition: trigger
+                id: uusi_lammitys
+            sequence:
+              - action: counter.reset
+                target:
+                  entity_id: counter.sauna_loylyt
+          - conditions:
+              - condition: trigger
+                id: loyly
+              # Ei laukea uudelleenkäynnistyksen tai yhteyskatkon jälkeen.
+              - condition: template
+                value_template: >
+                  {{ trigger.platform == 'numeric_state'
+                     and trigger.from_state is not none
+                     and is_number(trigger.from_state.state) }}
+            sequence:
+              - action: counter.increment
+                target:
+                  entity_id: counter.sauna_loylyt
+              # Saman kierroksen useat heitot lasketaan yhdeksi.
+              - delay:
+                  minutes: 5
+
+  - id: sauna_pkg_lisaa_lampoa
+    alias: "Sauna lisää lämpöä -ilmoitus"
+    description: >-
+      Ilmoittaa kun lämpötila kääntyy laskuun ennen yhtään löylyä (kiuas
+      sammui / puut loppuivat). Kerran per lasku, ei löylyn jälkeen.
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.sauna_lampenemisnopeus
+        below: input_number.sauna_lisaa_lampoa_raja
+    conditions:
+      - condition: template
+        value_template: >
+          {{ trigger.platform == 'numeric_state'
+             and trigger.from_state is not none
+             and is_number(trigger.from_state.state) }}
+      - condition: state
+        entity_id: counter.sauna_loylyt
+        state: "0"
+      - condition: numeric_state
+        entity_id: sensor.sauna_lampotila
+        above: 35
+    actions:
+      - action: script.sauna_ilmoitus
+        data:
+          title: >-
+            {{ 'Tuli hiipuu 🪵' if is_state('input_select.sauna_kiuas', 'Puu') else 'Sauna jäähtyy 🌡️' }}
+          message: >-
+            Lämpötila on kääntynyt laskuun ({{ states('sensor.sauna_lampotila') | float(0) | round(1) }} °C).
+            {{ 'Lisää puita, jos haluat pitää saunan lämpimänä.' if is_state('input_select.sauna_kiuas', 'Puu')
+               else 'Kiuas on luultavasti sammunut – käynnistä se uudelleen, jos haluat pitää saunan lämpimänä.' }}
+          tag: sauna-lisaa-lampoa
+
+  - id: sauna_pkg_odottaa
+    alias: "Sauna odottaa -muistutus"
+    description: >-
+      Muistuttaa kun sauna on ollut valmis säädetyn ajan eikä löylyä ole
+      heitetty.
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: state
+        entity_id: sensor.sauna_tila
+        to: "Valmis"
+        for:
+          minutes: "{{ states('input_number.sauna_odottaa_muistutus') | int(60) }}"
+    conditions:
+      - condition: state
+        entity_id: counter.sauna_loylyt
+        state: "0"
+    actions:
+      - action: script.sauna_ilmoitus
+        data:
+          title: "Sauna odottaa ⏰"
+          message: >-
+            Sauna on ollut valmis jo {{ states('input_number.sauna_odottaa_muistutus') | int(60) }} min
+            ({{ states('sensor.sauna_lampotila') | float(0) | round(1) }} °C), eikä löylyä ole vielä heitetty.
+            {{ 'Mene saunaan tai anna tulen hiipua.' if is_state('input_select.sauna_kiuas', 'Puu')
+               else 'Mene saunaan tai sammuta kiuas.' }}
+          tag: sauna-odottaa
